@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<upstream>
+		<remote-id type="cpan">Protocol-WebSocket</remote-id>
+		<remote-id type="cpan-module">Protocol::WebSocket</remote-id>
+		<remote-id type="cpan-module">Protocol::WebSocket::Client</remote-id>
+		<remote-id type="cpan-module">Protocol::WebSocket::Frame</remote-id>
+		<remote-id type="cpan-module">Protocol::WebSocket::Handshake::Server</remote-id>
+	</upstream>
+</pkgmetadata>

@@ -1,0 +1,12 @@
+diff -u a/Slim/Player/Playlist.pm b/Slim/Player/Playlist.pm
+--- a/Slim/Player/Playlist.pm
++++ b/Slim/Player/Playlist.pm
+@@ -1223,7 +1223,7 @@
+ 	$id =~ s/://g;
+ 
+ 	return Slim::Utils::Misc::fileURLFromPath(
+-		catfile(scalar Slim::Utils::OSDetect::dirsFor('prefs'), "clientplaylist_$id.m3u")
++		catfile(scalar Slim::Utils::OSDetect::dirsFor('ClientPlaylists'), "clientplaylist_$id.m3u")
+ 	);
+ }
+ 

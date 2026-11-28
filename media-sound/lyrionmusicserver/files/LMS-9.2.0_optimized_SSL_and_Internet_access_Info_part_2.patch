@@ -1,0 +1,354 @@
+================================================================================
+PATCH: Slim/Networking/Async/HTTP.pm
+================================================================================
+Description:
+  Extends HTTP.pm with two new functions to check SSL certificate
+  availability and internet connectivity.
+
+Functions:
+  1. getSSLCertStatus()
+     - Checks if Mozilla::CA is installed (then returns 'mozilla_ca'
+       immediately, no network test)
+     - If not: Tests if system certificates (/etc/ssl/certs) work
+     - Performs real HTTPS test to www.lyrion.org
+     - Supports proxy via HTTP CONNECT tunnel (no local DNS required)
+     - Caches result permanently (once at LMS startup)
+     - Returns: 'mozilla_ca', 'system_certs_ok' or 'ssl_not_available'
+
+  2. getInternetAccessStatus()
+     - Tests HTTP access to www.lyrion.org
+     - Tests HTTPS access to www.lyrion.org
+     - Supports proxy server (from webproxy preference)
+     - Caches result with 6-hour TTL (Time To Live)
+     - Automatically re-checks after cache expiration
+     - Returns: { http => 'ok'/'failed', https => 'ok'/'failed',
+		  proxy => 'host:port', lastCheckTime => unix_timestamp,
+		  nextCheckNotBefore => unix_timestamp }
+
+Cache Behavior:
+  - SSL status: Permanent cache (until LMS restart)
+  - Internet access: 6-hour cache, auto-refresh after expiration
+  - Debug log shows cache status and expiration times
+  - Cache survives multiple page refreshes without unnecessary network tests
+
+Technical Details:
+  - Uses IO::Socket::INET for TCP connections
+  - Uses IO::Socket::SSL for SSL handshakes (with certificate verification)
+  - HTTP CONNECT tunnel for HTTPS over proxy
+  - No DNS lookup required (proxy resolves)
+  - Comprehensive debug logging (network.asynchttp)
+  - Time-based cache expiration using Unix timestamps
+  - The checks run synchronously in the LMS main loop. Every step
+    (connect, send, receive, SSL handshake) is limited to $CHECK_TIMEOUT
+    (5 seconds) via the connect timeout, SO_RCVTIMEO/SO_SNDTIMEO and the
+    IO::Socket::SSL handshake timeout.
+  - Helper functions are prefixed with _connCheck to avoid name clashes
+    with methods of the base class Slim::Networking::Async.
+
+Requirements:
+  - No additional Perl modules (IO::Socket::SSL already present)
+  - Works with and without proxy server
+  - Works with and without direct DNS access
+
+Author: Markus Baier
+Date: 2025-12-28
+Ported: 2026-11-28 to Lyrion Music Server 9.1.1 (from 9.0.3)
+Ported: 2026-11-28 to Lyrion Music Server 9.2.0 pre-release (commit 87bb7b41, 2026-11-25)
+Fixes: 2026-11-28
+  - getSSLCertStatus(): "return" inside eval {} only left the eval block,
+    so with Mozilla::CA installed the status was overwritten by the
+    network test. Mozilla::CA is now detected correctly.
+  - Reading from the proxy/server had no timeout ("Timeout" of
+    IO::Socket::INET only covers connect()). A proxy that accepted the
+    connection but never answered blocked LMS forever. All reads and
+    writes and the SSL handshake are now time-limited.
+  - Missing answers (undef) are handled without "uninitialized" warnings.
+  - An unreadable /etc/ssl/certs no longer aborts the check, the real
+    HTTPS test decides.
+  - Duplicate connection code moved into small helper functions.
+================================================================================
+
+
+diff -u a/Slim/Networking/Async/HTTP.pm b/Slim/Networking/Async/HTTP.pm
+--- a/Slim/Networking/Async/HTTP.pm
++++ b/Slim/Networking/Async/HTTP.pm
+@@ -69,6 +69,279 @@
+ 
+ my $log = logger('network.asynchttp');
+ 
++# --- SSL certificate and internet access checks (Gentoo patch) ---
++#
++# These checks run synchronously inside the LMS main loop. Every step
++# (connect, send, receive, SSL handshake) therefore has to be limited in
++# time, otherwise a proxy or server that accepts the connection but never
++# answers would block the whole server.
++
++# Timeout in seconds for every single step of the connectivity checks
++my $CHECK_TIMEOUT = 5;
++
++# Host used for the connectivity checks
++my $CHECK_HOST = 'www.lyrion.org';
++
++# Set receive and send timeouts on a connected socket. The "Timeout"
++# parameter of IO::Socket::INET only covers connect(), not read/write.
++sub _connCheckSetSocketTimeouts {
++	my ($sock, $timeout) = @_;
++
++	require Socket;
++	my $timeval = pack('l!l!', $timeout, 0);
++
++	setsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_RCVTIMEO(), $timeval)
++		or $log->warn("Connectivity check: cannot set receive timeout: $!");
++	setsockopt($sock, Socket::SOL_SOCKET(), Socket::SO_SNDTIMEO(), $timeval)
++		or $log->warn("Connectivity check: cannot set send timeout: $!");
++
++	return $sock;
++}
++
++# Split the webproxy preference "host:port" (port defaults to 8080)
++sub _connCheckParseProxy {
++	my $proxy = shift;
++
++	my ($proxy_host, $proxy_port) = split(/:/, $proxy);
++	$proxy_port ||= 8080;
++
++	return ($proxy_host, $proxy_port);
++}
++
++# Open a TCP connection with connect, send and receive timeouts. Dies on error.
++sub _connCheckOpenTCP {
++	my ($host, $port) = @_;
++
++	require IO::Socket::INET;
++	my $sock = IO::Socket::INET->new(
++		PeerAddr => $host,
++		PeerPort => $port,
++		Proto    => 'tcp',
++		Timeout  => $CHECK_TIMEOUT,
++	) or die "Cannot connect to $host:$port: $!\n";
++
++	return _connCheckSetSocketTimeouts($sock, $CHECK_TIMEOUT);
++}
++
++# Read one line (without line ending). Dies on timeout or closed connection.
++sub _connCheckReadLine {
++	my ($sock, $what) = @_;
++
++	my $line = <$sock>;
++	die "No $what received (timeout or connection closed)\n" unless defined $line;
++
++	$line =~ s/\r?\n\z//;
++	return $line;
++}
++
++# Open a tunnel through the proxy to $host:$port using HTTP CONNECT.
++# No local DNS lookup of $host is required, the proxy resolves it.
++sub _connCheckOpenProxyTunnel {
++	my ($proxy, $host, $port) = @_;
++
++	my ($proxy_host, $proxy_port) = _connCheckParseProxy($proxy);
++	main::DEBUGLOG && $log->is_debug && $log->debug("Connectivity check: opening CONNECT tunnel to $host:$port via proxy $proxy_host:$proxy_port");
++
++	my $sock = _connCheckOpenTCP($proxy_host, $proxy_port);
++
++	print $sock "CONNECT $host:$port HTTP/1.0\r\nHost: $host:$port\r\n\r\n"
++		or die "Cannot send CONNECT request to proxy: $!\n";
++
++	my $response = _connCheckReadLine($sock, 'response from proxy');
++	main::DEBUGLOG && $log->is_debug && $log->debug("Connectivity check: proxy response: $response");
++
++	die "Proxy CONNECT failed: $response\n" if $response !~ m{^HTTP/\d\.\d 2\d\d};
++
++	# Skip the remaining response headers up to the empty line
++	while ( _connCheckReadLine($sock, 'proxy response headers') ne '' ) {}
++
++	return $sock;
++}
++
++# Open a TCP connection to $host:$port, either directly or through the
++# configured proxy (CONNECT tunnel). Used for HTTPS.
++sub _connCheckOpenTunnelOrDirect {
++	my ($host, $port) = @_;
++
++	if ( my $proxy = $prefs->get('webproxy') ) {
++		return _connCheckOpenProxyTunnel($proxy, $host, $port);
++	}
++
++	main::DEBUGLOG && $log->is_debug && $log->debug("Connectivity check: no proxy configured, connecting directly to $host:$port");
++	return _connCheckOpenTCP($host, $port);
++}
++
++# Perform the SSL handshake (with certificate verification) on a connected socket.
++# Returns the IO::Socket::SSL object. Dies on error.
++sub _connCheckStartSSL {
++	my ($sock, $host) = @_;
++
++	require IO::Socket::SSL;
++	my $ssl = IO::Socket::SSL->start_SSL($sock,
++		SSL_hostname    => $host,
++		SSL_verify_mode => IO::Socket::SSL::SSL_VERIFY_PEER(),
++		Timeout         => $CHECK_TIMEOUT,
++	) or die "SSL handshake failed: " . IO::Socket::SSL::errstr() . "\n";
++
++	return $ssl;
++}
++
++# SSL Certificate Status Cache
++my $sslCertStatus;
++
++# Check SSL certificate availability and functionality
++# Returns: 'mozilla_ca', 'system_certs_ok', or 'ssl_not_available'
++sub getSSLCertStatus {
++	if (defined $sslCertStatus) {
++		main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Returning cached status: $sslCertStatus");
++		return $sslCertStatus;
++	}
++
++	main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Starting certificate availability check");
++
++	# 1. If Mozilla::CA is installed, LMS uses its certificates - no further test needed.
++	#    (The return must be outside of the eval block, a return inside eval {}
++	#    would only leave the eval, not the function.)
++	if ( eval { require Mozilla::CA; 1 } ) {
++		$sslCertStatus = 'mozilla_ca';
++		main::INFOLOG && $log->info("SSL: Mozilla::CA is installed (version " . ($Mozilla::CA::VERSION || 'unknown') . ")");
++		return $sslCertStatus;
++	}
++
++	main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Mozilla::CA not available, testing system certificates");
++
++	# 2. For information only: count the certificate files of the system.
++	#    The real HTTPS test below decides about the status.
++	my $cert_dir = '/etc/ssl/certs';
++	if (-d $cert_dir) {
++		if (opendir(my $dh, $cert_dir)) {
++			my @certs = grep { /\.(pem|crt)$/ && -f "$cert_dir/$_" } readdir($dh);
++			closedir($dh);
++			main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Found " . scalar(@certs) . " certificate files in $cert_dir");
++		}
++		else {
++			$log->warn("SSL: Cannot open certificate directory $cert_dir: $!");
++		}
++	}
++
++	# 3. Real HTTPS connection with certificate verification (directly or via proxy)
++	main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Starting HTTPS connection test to $CHECK_HOST");
++
++	my $sock = eval { _connCheckStartSSL( _connCheckOpenTunnelOrDirect($CHECK_HOST, 443), $CHECK_HOST ) };
++
++	if ($sock && $sock->peer_certificate()) {
++		$sslCertStatus = 'system_certs_ok';
++		main::INFOLOG && $log->info("SSL: System certificates work correctly (tested with $CHECK_HOST" . ($prefs->get('webproxy') ? ' via proxy' : '') . ")");
++	}
++	elsif ($sock) {
++		$sslCertStatus = 'ssl_not_available';
++		$log->warn("SSL: No certificate received from $CHECK_HOST");
++	}
++	else {
++		$sslCertStatus = 'ssl_not_available';
++		$log->warn("SSL: HTTPS connection test failed: $@");
++	}
++
++	close($sock) if $sock;
++
++	main::DEBUGLOG && $log->is_debug && $log->debug("SSL: Final status: $sslCertStatus");
++
++	return $sslCertStatus;
++}
++
++# Internet Access Status Cache
++my $internetAccessStatus;
++
++# Test HTTP and HTTPS access to www.lyrion.org
++# Returns: { http => 'ok'/'failed', https => 'ok'/'failed', proxy => 'host:port' or undef,
++#            lastCheckTime => unix_timestamp, nextCheckNotBefore => unix_timestamp }
++sub getInternetAccessStatus {
++	my $currentTime = time();
++
++	# Check if cache exists and is still valid
++	if (defined $internetAccessStatus && $internetAccessStatus->{nextCheckNotBefore} > $currentTime) {
++		my $expiresIn = $internetAccessStatus->{nextCheckNotBefore} - $currentTime;
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Returning cached status (expires in $expiresIn seconds)");
++		return $internetAccessStatus;
++	}
++
++	if (defined $internetAccessStatus) {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Cache expired, re-checking connectivity");
++	} else {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Starting connectivity check");
++	}
++
++	$internetAccessStatus = {
++		http => 'failed',
++		https => 'failed',
++		proxy => undef,
++		lastCheckTime => $currentTime,
++		nextCheckNotBefore => $currentTime + (6 * 3600), # 6 hours = 21600 seconds
++	};
++
++	# Get proxy configuration
++	my $proxy = $prefs->get('webproxy');
++	if ($proxy) {
++		my ($proxy_host, $proxy_port) = _connCheckParseProxy($proxy);
++		$internetAccessStatus->{proxy} = "$proxy_host:$proxy_port";
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Using proxy $proxy_host:$proxy_port");
++	}
++
++	# Test HTTP access
++	eval {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Testing HTTP access to $CHECK_HOST");
++
++		my $sock;
++		if ($proxy) {
++			# HTTP via proxy: send the absolute URL to the proxy
++			$sock = _connCheckOpenTCP( _connCheckParseProxy($proxy) );
++			print $sock "GET http://$CHECK_HOST/ HTTP/1.0\r\nHost: $CHECK_HOST\r\n\r\n"
++				or die "Cannot send HTTP request: $!\n";
++		}
++		else {
++			$sock = _connCheckOpenTCP($CHECK_HOST, 80);
++			print $sock "GET / HTTP/1.0\r\nHost: $CHECK_HOST\r\n\r\n"
++				or die "Cannot send HTTP request: $!\n";
++		}
++
++		my $response = _connCheckReadLine($sock, 'HTTP response');
++		close($sock);
++
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: HTTP response: $response");
++
++		die "Unexpected HTTP response: $response\n" if $response !~ m{^HTTP/\d\.\d (2\d\d|3\d\d)};
++
++		$internetAccessStatus->{http} = 'ok';
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: HTTP test successful");
++	};
++
++	if ($@) {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: HTTP test failed: $@");
++	}
++
++	# Test HTTPS access (directly or via CONNECT tunnel, with certificate verification)
++	eval {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: Testing HTTPS access to $CHECK_HOST");
++
++		my $sock = _connCheckStartSSL( _connCheckOpenTunnelOrDirect($CHECK_HOST, 443), $CHECK_HOST );
++		close($sock);
++
++		$internetAccessStatus->{https} = 'ok';
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: HTTPS test successful");
++	};
++
++	if ($@) {
++		main::DEBUGLOG && $log->is_debug && $log->debug("Internet Access: HTTPS test failed: $@");
++	}
++
++	main::DEBUGLOG && $log->is_debug && $log->debug(sprintf("Internet Access: Check completed - HTTP: %s, HTTPS: %s (next check after %s)",
++		$internetAccessStatus->{http},
++		$internetAccessStatus->{https},
++		scalar localtime($internetAccessStatus->{nextCheckNotBefore})));
++
++	return $internetAccessStatus;
++}
++
+ __PACKAGE__->mk_accessor( rw => qw(
+ 	uri request response saveAs fh timeout maxRedirect socks options insecureHTTPS
+ ) );

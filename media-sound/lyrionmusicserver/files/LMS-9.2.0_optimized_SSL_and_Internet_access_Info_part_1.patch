@@ -1,0 +1,218 @@
+================================================================================
+PATCH: strings.txt
+================================================================================
+Description: Adds strings for the SSL_CERT_WARNING; INFORMATION_MENU_INTERNET_ACCESS
+             INTERNET_ACCESS_HTTP; INTERNET_ACCESS_HTTPS; INTERNET_ACCESS_VIA_PROXY
+             INTERNET_ACCESS_OK; INTERNET_ACCESS_FAILED; INTERNET_ACCESS_ERROR
+	     INTERNET_ACCESS_LAST_CHECK; INTERNET_ACCESS_NEXT_CHECK
+	     Tests
+
+Author: Markus Baier
+Date: 2025-12-28
+Ported: 2026-11-28 to Lyrion Music Server 9.1.1 (from 9.0.3)
+Ported: 2026-11-28 to Lyrion Music Server 9.2.0 pre-release (commit 87bb7b41, 2026-11-25)
+        Fixed double UTF-8 encoding of the non-English translations
+Notes: Series with 5 patches
+================================================================================
+
+
+diff -u a/strings.txt b/strings.txt
+--- a/strings.txt
++++ b/strings.txt
+@@ -19481,6 +19481,196 @@
+ 	SV	Perl- och Modulversioner
+ 	ZH_CN	Perl和模块版本
+ 
++SSL_CERT_WARNING
++	CS	VAROVÁNÍ: SSL není k dispozici - nainstalujte Mozilla::CA
++	DA	ADVARSEL: SSL ikke tilgængelig - installer Mozilla::CA
++	DE	WARNUNG: SSL nicht verfuegbar - Mozilla::CA muss installiert werden
++	EN	WARNING: SSL not available - Mozilla::CA must be installed
++	ES	ADVERTENCIA: SSL no disponible - debe instalarse Mozilla::CA
++	FI	VAROITUS: SSL ei saatavilla - asenna Mozilla::CA
++	FR	AVERTISSEMENT: SSL non disponible - Mozilla::CA doit être installé
++	HE	אזהרה: SSL לא זמין - יש להתקין Mozilla::CA
++	HU	FIGYELMEZTETÉS: SSL nem elérhető - telepítse a Mozilla::CA-t
++	IT	ATTENZIONE: SSL non disponibile - Mozilla::CA deve essere installato
++	NL	WAARSCHUWING: SSL niet beschikbaar - Mozilla::CA moet worden geïnstalleerd
++	NO	ADVARSEL: SSL ikke tilgjengelig - Mozilla::CA må installeres
++	PL	OSTRZEŻENIE: SSL niedostępny - należy zainstalować Mozilla::CA
++	PT	AVISO: SSL não disponível - Mozilla::CA deve ser instalado
++	RU	ПРЕДУПРЕЖДЕНИЕ: SSL недоступен - необходимо установить Mozilla::CA
++	SV	VARNING: SSL inte tillgängligt - Mozilla::CA måste installeras
++	ZH_CN	警告：SSL不可用 - 必须安装Mozilla::CA
++
++INFORMATION_MENU_INTERNET_ACCESS
++	CS	Přístup k internetovým zdrojům
++	DA	Adgang til internetressourcer
++	DE	Zugriff auf Internetresourcen
++	EN	Internet Access
++	ES	Acceso a recursos de Internet
++	FI	Internetresurssien käyttö
++	FR	Accès aux ressources Internet
++	HE	גישה למשאבי אינטרנט
++	HU	Hozzáférés internetes forrásokhoz
++	IT	Accesso a risorse Internet
++	NL	Toegang tot internetbronnen
++	NO	Tilgang til internettressurser
++	PL	Dostęp do zasobów internetowych
++	PT	Acesso a recursos da Internet
++	RU	Доступ к интернет-ресурсам
++	SV	Åtkomst till internetresurser
++	ZH_CN	互联网资源访问
++
++INTERNET_ACCESS_HTTP
++	CS	Přístup přes HTTP na www.lyrion.org
++	DA	HTTP-adgang til www.lyrion.org
++	DE	Zugriff ueber HTTP auf www.lyrion.org
++	EN	HTTP access to www.lyrion.org
++	ES	Acceso HTTP a www.lyrion.org
++	FI	HTTP-yhteys osoitteeseen www.lyrion.org
++	FR	Accès HTTP à www.lyrion.org
++	HE	גישת HTTP אל www.lyrion.org
++	HU	HTTP hozzáférés a www.lyrion.org címhez
++	IT	Accesso HTTP a www.lyrion.org
++	NL	HTTP-toegang tot www.lyrion.org
++	NO	HTTP-tilgang til www.lyrion.org
++	PL	Dostęp HTTP do www.lyrion.org
++	PT	Acesso HTTP a www.lyrion.org
++	RU	HTTP доступ к www.lyrion.org
++	SV	HTTP-åtkomst till www.lyrion.org
++	ZH_CN	HTTP访问www.lyrion.org
++
++INTERNET_ACCESS_HTTPS
++	CS	Přístup přes HTTPS na www.lyrion.org
++	DA	HTTPS-adgang til www.lyrion.org
++	DE	Zugriff ueber HTTPS auf www.lyrion.org
++	EN	HTTPS access to www.lyrion.org
++	ES	Acceso HTTPS a www.lyrion.org
++	FI	HTTPS-yhteys osoitteeseen www.lyrion.org
++	FR	Accès HTTPS à www.lyrion.org
++	HE	גישת HTTPS אל www.lyrion.org
++	HU	HTTPS hozzáférés a www.lyrion.org címhez
++	IT	Accesso HTTPS a www.lyrion.org
++	NL	HTTPS-toegang tot www.lyrion.org
++	NO	HTTPS-tilgang til www.lyrion.org
++	PL	Dostęp HTTPS do www.lyrion.org
++	PT	Acesso HTTPS a www.lyrion.org
++	RU	HTTPS доступ к www.lyrion.org
++	SV	HTTPS-åtkomst till www.lyrion.org
++	ZH_CN	HTTPS访问www.lyrion.org
++
++INTERNET_ACCESS_VIA_PROXY
++	CS	via proxy
++	DA	via proxy
++	DE	via Proxy
++	EN	via proxy
++	ES	vía proxy
++	FI	proxyn kautta
++	FR	via proxy
++	HE	דרך פרוקסי
++	HU	proxy-n keresztül
++	IT	tramite proxy
++	NL	via proxy
++	NO	via proxy
++	PL	przez proxy
++	PT	via proxy
++	RU	через прокси
++	SV	via proxy
++	ZH_CN	通过代理
++
++INTERNET_ACCESS_OK
++	CS	OK
++	DA	OK
++	DE	OK
++	EN	OK
++	ES	OK
++	FI	OK
++	FR	OK
++	HE	תקין
++	HU	OK
++	IT	OK
++	NL	OK
++	NO	OK
++	PL	OK
++	PT	OK
++	RU	OK
++	SV	OK
++	ZH_CN	正常
++
++INTERNET_ACCESS_FAILED
++	CS	URL není dostupná
++	DA	URL ikke tilgængelig
++	DE	URL nicht erreichbar
++	EN	URL not reachable
++	ES	URL no accesible
++	FI	URL ei tavoitettavissa
++	FR	URL non accessible
++	HE	URL לא נגיש
++	HU	URL nem elérhető
++	IT	URL non raggiungibile
++	NL	URL niet bereikbaar
++	NO	URL ikke tilgjengelig
++	PL	URL niedostępny
++	PT	URL não acessível
++	RU	URL недоступен
++	SV	URL inte nåbar
++	ZH_CN	URL无法访问
++
++INTERNET_ACCESS_ERROR
++	CS	Chyba při získávání stavu
++	DA	Fejl ved hentning af status
++	DE	Fehler beim Abrufen des Status
++	EN	Error retrieving status
++	ES	Error al obtener el estado
++	FI	Virhe tilan hakemisessa
++	FR	Erreur lors de la récupération du statut
++	HE	שגיאה בקבלת סטטוס
++	HU	Hiba az állapot lekérésekor
++	IT	Errore nel recupero dello stato
++	NL	Fout bij ophalen van status
++	NO	Feil ved henting av status
++	PL	Błąd pobierania statusu
++	PT	Erro ao obter status
++	RU	Ошибка получения статуса
++	SV	Fel vid hämtning av status
++	ZH_CN	获取状态时出错
++
++INTERNET_ACCESS_LAST_CHECK
++	CS	Poslední test připojení proveden
++	DA	Sidste forbindelsestest udført
++	DE	Letzter Verbindungstest durchgefuehrt am
++	EN	Last connectivity test performed
++	ES	Última prueba de conexión realizada
++	FI	Viimeisin yhteystesti suoritettu
++	FR	Dernier test de connexion effectué
++	HE	בדיקת קישוריות אחרונה בוצעה
++	HU	Utolsó kapcsolati teszt végrehajtva
++	IT	Ultimo test di connettività eseguito
++	NL	Laatste connectiviteitstest uitgevoerd
++	NO	Siste tilkoblingstest utført
++	PL	Ostatni test łączności wykonano
++	PT	Último teste de conectividade realizado
++	RU	Последний тест подключения выполнен
++	SV	Senaste anslutningstestet utfört
++	ZH_CN	上次连接测试执行时间
++
++INTERNET_ACCESS_NEXT_CHECK
++	CS	Další test připojení nejdříve
++	DA	Næste forbindelsestest tidligst
++	DE	Naechster Verbindungstest nicht vor
++	EN	Next connectivity test not before
++	ES	Próxima prueba de conexión no antes de
++	FI	Seuraava yhteystesti ei ennen
++	FR	Prochain test de connexion pas avant
++	HE	בדיקת קישוריות הבאה לא לפני
++	HU	Következő kapcsolati teszt legkorábban
++	IT	Prossimo test di connettività non prima di
++	NL	Volgende connectiviteitstest niet voor
++	NO	Neste tilkoblingstest tidligst
++	PL	Następny test łączności nie wcześniej niż
++	PT	Próximo teste de conectividade não antes de
++	RU	Следующий тест подключения не ранее
++	SV	Nästa anslutningstest tidigast
++	ZH_CN	下次连接测试不早于
++
+ INFORMATION_MENU_LIBRARY
+ 	CA	Estadístiques de la biblioteca
+ 	CS	Statistika knihovny

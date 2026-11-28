@@ -1,0 +1,12 @@
+diff -u a/Slim/Networking/Async/HTTP.pm b/Slim/Networking/Async/HTTP.pm
+--- a/Slim/Networking/Async/HTTP.pm
++++ b/Slim/Networking/Async/HTTP.pm
+@@ -174,7 +174,7 @@
+ 	if ( my $proxy = $prefs->get('webproxy') ) {
+ 		my $host   = $self->request->uri->host;
+ 		my $scheme = $self->request->uri->scheme;
+-		if ( $scheme ne 'https' && $host !~ /(?:localhost|127.0.0.1)/ ) {
++		if ( $scheme =~ /^https?$/ && $host !~ /(?:localhost|127.0.0.1)/ ) {
+ 			return $proxy;
+ 		}
+ 	}

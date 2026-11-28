@@ -25,9 +25,12 @@ SLOT="0"
 IUSE="systemd mp3 alac wavpack flac ogg aac mac freetype dlna"
 
 EXTRALANGS="he"
-for LANG in ${EXTRALANGS}; do
-	IUSE="$IUSE l10n_${LANG}"
+# Nicht LANG als Schleifenvariable verwenden: das wuerde die Locale-Variable
+# LANG ueberschreiben ("setlocale: LC_COLLATE: cannot change locale (he)")
+for _l10n in ${EXTRALANGS}; do
+	IUSE="${IUSE} l10n_${_l10n}"
 done
+unset _l10n
 
 # Installation dependencies.
 DEPEND="

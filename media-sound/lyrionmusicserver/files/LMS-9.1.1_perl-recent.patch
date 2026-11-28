@@ -1,0 +1,12 @@
+diff -u a/CPAN/XML/Simple.pm b/CPAN/XML/Simple.pm
+--- a/CPAN/XML/Simple.pm
++++ b/CPAN/XML/Simple.pm
+@@ -333,7 +333,7 @@
+     # $tree = $xp->parsefile($filename);  # Changed due to prob w/mod_perl
+     local(*XML_FILE);
+     open(XML_FILE, '<', $filename) || croak qq($filename - $!);
+-    $tree = $xp->parse(*XML_FILE);
++    $tree = $xp->parse(\*XML_FILE);
+     close(XML_FILE);
+   }
+   else {

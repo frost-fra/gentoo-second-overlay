@@ -1,0 +1,44 @@
+diff -u a/Slim/Plugin/UPnP/Events.pm b/Slim/Plugin/UPnP/Events.pm
+--- a/Slim/Plugin/UPnP/Events.pm
++++ b/Slim/Plugin/UPnP/Events.pm
+@@ -14,7 +14,7 @@
+ use HTTP::Date;
+ use URI;
+ use URI::QueryParam;
+-use UUID::Tiny ();
++use Data::UUID;
+ 
+ use Slim::Networking::Async;
+ use Slim::Networking::Select;
+@@ -236,7 +236,8 @@
+ 		$service =~ s{/}{::}g;
+ 		my $serviceClass = "Slim::Plugin::UPnP::$service";
+ 
+-		$uuid = uc( UUID::Tiny::create_UUID_as_string( UUID::Tiny::UUID_V4() ) );
++		my $ug = Data::UUID->new();
++		$uuid = uc( $ug->create_str() );
+ 
+ 		$SUBS{ $uuid } = {
+ 			active    => 0, # Sub is not active until we send it to the subscriber
+@@ -459,4 +460,4 @@
+ 	}
+ }
+ 
+-1;
+\ No newline at end of file
++1;
+diff -u a/slimserver.pl b/slimserver.pl
+--- a/slimserver.pl
++++ b/slimserver.pl
+@@ -368,8 +368,9 @@
+ 
+ 	# Generate a UUID for this SC instance on first-run
+ 	if ( !$prefs->get('server_uuid') ) {
+-		require UUID::Tiny;
+-		$prefs->set( server_uuid => UUID::Tiny::create_UUID_as_string( UUID::Tiny::UUID_V4() ) );
++		require Data::UUID;
++		my $ug = Data::UUID->new();
++		$prefs->set( server_uuid => lc( $ug->create_str() ) );
+ 	}
+ 
+ 	main::INFOLOG && $log->info("Server binary search path init...");

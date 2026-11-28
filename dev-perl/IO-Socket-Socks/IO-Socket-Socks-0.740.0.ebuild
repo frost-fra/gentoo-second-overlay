@@ -16,9 +16,8 @@ LICENSE="LGPL-2.1+"
 SLOT="0"
 KEYWORDS="~amd64"
 
-RDEPEND="
-	>=virtual/perl-IO-Socket-IP-0.360.0
-"
+# Laut META.json nur Perl-Kernmodule als Laufzeit-Abhaengigkeit (in dev-lang/perl enthalten)
+RDEPEND=""
 BDEPEND="${RDEPEND}
 	virtual/perl-ExtUtils-MakeMaker
 "

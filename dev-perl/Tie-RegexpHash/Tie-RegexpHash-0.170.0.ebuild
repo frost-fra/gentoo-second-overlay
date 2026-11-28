@@ -17,9 +17,8 @@ LICENSE="|| ( Artistic GPL-1+ )"
 SLOT="0"
 KEYWORDS="~amd64"
 
-RDEPEND="
-	virtual/perl-Storable
-"
+# Laut META.json nur Perl-Kernmodule als Laufzeit-Abhaengigkeit (in dev-lang/perl enthalten)
+RDEPEND=""
 BDEPEND="${RDEPEND}
 	virtual/perl-ExtUtils-MakeMaker
 "

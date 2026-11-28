@@ -18,12 +18,8 @@ LICENSE="|| ( Artistic GPL-1+ )"
 SLOT="0"
 KEYWORDS="~amd64"
 
-RDEPEND="
-	virtual/perl-Digest-SHA
-	virtual/perl-MIME-Base64
-	virtual/perl-Scalar-List-Utils
-	virtual/perl-Encode
-"
+# Laut META.json nur Perl-Kernmodule als Laufzeit-Abhaengigkeit (in dev-lang/perl enthalten)
+RDEPEND=""
 BDEPEND="${RDEPEND}
 	virtual/perl-ExtUtils-MakeMaker
 	>=dev-perl/Module-Build-Tiny-0.35.0

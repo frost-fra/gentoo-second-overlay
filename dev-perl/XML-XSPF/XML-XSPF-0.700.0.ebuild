@@ -19,9 +19,11 @@ SLOT="0"
 KEYWORDS="~amd64"
 
 RDEPEND="
-	dev-perl/Class-Accessor
-	dev-perl/HTML-Parser
-	dev-perl/XML-Parser
+	>=dev-perl/Class-Accessor-0.200.0
+	>=dev-perl/HTML-Parser-1.300.0
+	>=dev-perl/TimeDate-2.200.0
+	>=dev-perl/XML-Parser-2.300.0
+	>=dev-perl/XML-Writer-0.600.0
 "
 BDEPEND="${RDEPEND}
 	virtual/perl-ExtUtils-MakeMaker

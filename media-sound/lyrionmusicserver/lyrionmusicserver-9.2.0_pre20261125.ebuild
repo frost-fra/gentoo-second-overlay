@@ -61,6 +61,9 @@ DEPEND="
 # (welche Module LMS in CPAN/ und lib/ mitlieferte, welche Gentoo-Pakete sie
 # enthalten) und lms-used-modules.pl (welche Module der LMS-Code selbst laedt).
 # Nur direkt verwendete Pakete stehen hier, ihre Abhaengigkeiten zieht Portage.
+# Zusaetzlich muessen alle Module aus modules.conf enthalten sein: LMS prueft sie
+# beim Start (Slim/bootstrap.pm) und bricht sonst ab, auch wenn der Code sie nur
+# indirekt nutzt (z.B. JSON::XS::VersionOneAndTwo, SQL::Abstract, Class::Inspector).
 # Bewusst nicht aufgenommen (optional, Debugging oder nur Windows/macOS):
 #   DBIx-Migration (LMS nutzt eine eigene, veraenderte Kopie, siehe LMS_LIB_KEEP),
 #   PAR, Devel-Leak, DateTime-TimeZone, Tk (nur Tie::Watch zum Debuggen)
@@ -95,6 +98,7 @@ RDEPEND="
 	dev-perl/CGI
 	dev-perl/Carp-Clan
 	dev-perl/Class-Accessor
+	dev-perl/Class-Inspector
 	dev-perl/Class-Data-Inheritable
 	dev-perl/DBIx-Class
 	dev-perl/Data-Dump
@@ -112,6 +116,7 @@ RDEPEND="
 	dev-perl/HTTP-Message
 	dev-perl/IO-Socket-SSL
 	dev-perl/IO-String
+	dev-perl/JSON-XS-VersionOneAndTwo
 	dev-perl/Log-Dispatch
 	dev-perl/Log-Log4perl
 	dev-perl/Net-HTTP
@@ -120,6 +125,7 @@ RDEPEND="
 	dev-perl/Path-Class
 	dev-perl/Proc-Background
 	dev-perl/SOAP-Lite
+	dev-perl/SQL-Abstract
 	dev-perl/Text-Unidecode
 	dev-perl/Tie-Cache-LRU
 	dev-perl/Tie-Cache-LRU-Expires

@@ -199,6 +199,7 @@ PATCHES=(
 	"${FILESDIR}/LMS-9.2.0_optimized_SSL_and_Internet_access_Info_part_3.patch"
 	"${FILESDIR}/LMS-9.2.0_optimized_SSL_and_Internet_access_Info_part_4.patch"
 	"${FILESDIR}/LMS-9.2.0_optimized_SSL_and_Internet_access_Info_part_5.patch"
+	"${FILESDIR}/LMS-9.2.0_server_address_detection_without_default_route.patch"
 )
 
 # Diese Dateien aus lib/ bleiben erhalten. Es sind LMS-eigene Module oder von LMS

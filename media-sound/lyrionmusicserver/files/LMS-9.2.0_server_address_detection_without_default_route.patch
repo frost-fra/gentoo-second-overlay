@@ -1,0 +1,182 @@
+================================================================================
+PATCH: Slim/Utils/IPDetect.pm
+================================================================================
+Description:
+  Improves the detection of the server's own IP address on systems without
+  a default route (e.g. internet access only through a web proxy).
+
+  Original behaviour: LMS asks the routing table for the route to
+  time.nist.gov (UDP connect, no packets are sent). Without a default route
+  connect() fails ("Network is unreachable") and LMS falls back to
+  127.0.0.1, which it then also announces to players and apps. Even
+  --playeraddr did not help, because connect() was still called.
+
+  New order:
+    1. --playeraddr, if given, is used as is
+    2. Route to time.nist.gov (unchanged, normal case with internet access)
+    3. Route to the configured web proxy (only an IPv4 address, no DNS lookup)
+    4. First running, non-loopback IPv4 interface (IO::Interface::Simple),
+       skipping typical virtual interfaces (docker, br-, veth, virbr, ...)
+    5. 127.0.0.1 (as before, now with the reason in the warning)
+
+  On systems with a default route the result is unchanged.
+
+Tested:
+  Network namespace rebuilt like the target system (192.168.1.52/24, no
+  default route, proxy 192.168.1.2:8080): old code 127.0.0.1, new code
+  192.168.1.52. With default route: same result as old code.
+
+Author: Markus Baier
+Date: 2026-11-29
+Applies to: Lyrion Music Server 9.1.1 and 9.2.0 (IPDetect.pm is identical)
+================================================================================
+
+--- a/Slim/Utils/IPDetect.pm
++++ b/Slim/Utils/IPDetect.pm
+@@ -84,69 +84,100 @@
+ 		return;
+ 	}
+ 
+-	# This code used to try and connect to www.google.com:80 in order to
+-	# find the local IP address.
+-	#
+-	# Thanks to trick from Bill Fenner, trying to use a UDP socket won't
+-	# send any packets out over the network, but will cause the routing
+-	# table to do a lookup, so we can find our address. Don't use a high
+-	# level abstraction like IO::Socket, as it dies when connect() fails.
+-	#
+-	# time.nist.gov - though it doesn't really matter.
+-	my $raddr = '192.43.244.18';
+-	my $rport = 123;
+-
+-	my $proto = (getprotobyname('udp'))[2];
+-	my $pname = (getprotobynumber($proto))[0];
+-	my $sock  = Symbol::gensym();
+-
+-	my $iaddr = inet_aton($raddr) || do {
+-
+-		logWarning("Couldn't call inet_aton($raddr) - falling back to " . LOCALHOST);
+-
+-		$detectedIP = LOCALHOST;
+-
++	# 1. Address given explicitly with --playeraddr: use it as is. (It used to be
++	#    only bound to the socket, but connect() could still fail without a
++	#    default route, which resulted in 127.0.0.1 despite the explicit setting.)
++	if ($main::localClientNetAddr && $main::localClientNetAddr =~ /^\d{1,3}(?:\.\d{1,3}){3}$/) {
++		$detectedIP = $main::localClientNetAddr;
++		main::INFOLOG && logger(q(server))->info("Using server address $detectedIP from --playeraddr");
+ 		return;
+-	};
+-
+-	my $paddr = sockaddr_in($rport, $iaddr);
+-
+-	socket($sock, PF_INET, SOCK_DGRAM, $proto) || do {
++	}
+ 
+-		logWarning("Couldn't call socket(PF_INET, SOCK_DGRAM, \$proto) - falling back to " . LOCALHOST);
++	# 2. Ask the routing table which local address would be used to reach a
++	#    public host (time.nist.gov - though it does not really matter).
++	#
++	#    Thanks to trick from Bill Fenner, trying to use a UDP socket will not
++	#    send any packets out over the network, but will cause the routing
++	#    table to do a lookup, so we can find our address. Do not use a high
++	#    level abstraction like IO::Socket, as it dies when connect() fails.
++	my $error;
++	($detectedIP, $error) = _addressForRoute(q(192.43.244.18), 123);
++	return if $detectedIP;
++
++	# 3. No route to the internet (e.g. internet access only through a proxy):
++	#    use the route to the configured web proxy instead. Only an IPv4
++	#    address is used here, a host name would need a DNS lookup.
++	my $proxy = eval { Slim::Utils::Prefs::preferences(q(server))->get(q(webproxy)) } || q();
++	my ($proxyHost) = $proxy =~ m{^(?:https?://)?(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?/?$};
++
++	if ($proxyHost) {
++		my ($ip, $proxyError) = _addressForRoute($proxyHost, 80);
++
++		if ($ip && $ip ne LOCALHOST) {
++			$detectedIP = $ip;
++			main::INFOLOG && logger(q(server))->info("No route to the internet ($error), using address $detectedIP of the route to web proxy $proxyHost");
++			return;
++		}
++	}
+ 
+-		$detectedIP = LOCALHOST;
++	# 4. Fall back to the first running, non-loopback IPv4 interface
++	my $ifIP = _firstInterfaceAddress();
+ 
++	if ($ifIP) {
++		$detectedIP = $ifIP;
++		main::INFOLOG && logger(q(server))->info("No route to the internet ($error), using address $detectedIP of the first network interface");
+ 		return;
+-	};
+-
+-	if ($main::localClientNetAddr && $main::localClientNetAddr =~ /^[\d\.]+$/) {
+-
+-		my $laddr = inet_aton($main::localClientNetAddr) || INADDR_ANY;
+-
+-		bind($sock, pack_sockaddr_in(0, $laddr)) or do {
++	}
+ 
+-			logWarning("Couldn't call bind(pack_sockaddr_in(0, \$laddr) - falling back to " . LOCALHOST);
++	logWarning("Couldn\x27t determine server address ($error) - falling back to " . LOCALHOST);
+ 
+-			$detectedIP = LOCALHOST;
++	$detectedIP = LOCALHOST;
++}
+ 
+-			return;
+-		};
+-	}
++# Returns the local address the kernel would use to reach $raddr:$rport,
++# or (undef, error message)
++sub _addressForRoute {
++	my ($raddr, $rport) = @_;
+ 
+-	connect($sock, $paddr) || do {
++	my $proto = (getprotobyname(q(udp)))[2];
++	my $sock  = Symbol::gensym();
+ 
+-		logWarning("Couldn't call connect() - falling back to " . LOCALHOST);
++	my $iaddr = inet_aton($raddr) or return (undef, "inet_aton($raddr) failed");
++	my $paddr = sockaddr_in($rport, $iaddr);
+ 
+-		$detectedIP = LOCALHOST;
++	socket($sock, PF_INET, SOCK_DGRAM, $proto) or return (undef, "socket() failed: $!");
+ 
+-		return;
++	connect($sock, $paddr) or do {
++		my $err = "connect() to $raddr failed: $!";
++		close($sock);
++		return (undef, $err);
+ 	};
+ 
+ 	# Find my half of the connection
+ 	my ($port, $address) = sockaddr_in( (getsockname($sock))[0] );
++	close($sock);
++
++	return (inet_ntoa($address));
++}
++
++# Returns the address of the first running, non-loopback IPv4 interface, or undef
++sub _firstInterfaceAddress {
++	my @interfaces = eval {
++		require IO::Interface::Simple;
++		IO::Interface::Simple->interfaces;
++	} or return;
++
++	# keep the order of the kernel (physical interfaces usually come first), skip
++	# typical virtual interfaces of containers, VMs and VPNs
++	for my $if (@interfaces) {
++		next if $if->name =~ /^(?:docker|br-|veth|virbr|vnet|lxc|tun|tap|wg)/;
++		my $addr = $if->address or next;
++		next if $if->is_loopback || !$if->is_running;
++		next if $addr =~ /^(?:127|169\.254)\./;
++		return $addr;
++	}
+ 
+-	$detectedIP = inet_ntoa($address);
++	return;
+ }
+ 
+ 1;

@@ -26,28 +26,15 @@ DOCS=( AUTHORS ChangeLog NEWS README TODO )
 # mit media-libs/faad2 kollidieren.
 LMS_BINDIR="/opt/lyrionmusicserver/Bin"
 
+PATCHES=(
+	# Prototyp und Aufruf von write_audio_file_raw() (Fehler ab GCC 14)
+	"${FILESDIR}/${P}-fix-write_audio_file_raw.patch"
+)
+
 src_prepare() {
 	default
 
 	mv configure.in configure.ac || die
-
-	# Fehler im ALAC-Patch von Slim Devices, bis GCC 13 nur Warnungen,
-	# ab GCC 14 Fehler:
-	# - audio.h deklariert write_audio_file_rawS(aufile, buf, int, int), die
-	#   gibt es aber nirgends. Definiert ist in audio.c nur
-	#   write_audio_file_raw(audio_file *, void *, unsigned int).
-	# - main.c ruft write_audio_file_raw() ohne Prototyp mit vier Argumenten
-	#   auf (..., sample_count, delay). Das vierte Argument wurde von der
-	#   Funktion nie ausgewertet; es faellt hier weg, das Verhalten des
-	#   bisherigen Binaries bleibt damit gleich.
-	sed -i -e 's/^int write_audio_file_rawS(.*);$/int write_audio_file_raw(audio_file *aufile, void *sample_buffer, unsigned int samples);/' \
-		frontend/audio.h || die
-	grep -q '^int write_audio_file_raw(audio_file \*aufile, void \*sample_buffer, unsigned int samples);$' frontend/audio.h \
-		|| die "Prototyp in frontend/audio.h nicht angepasst"
-	sed -i -e 's/write_audio_file_raw(aufile, sample_buffer, sample_count, delay)/write_audio_file_raw(aufile, sample_buffer, sample_count)/' \
-		frontend/main.c || die
-	grep -q 'write_audio_file_raw(aufile, sample_buffer, sample_count)' frontend/main.c \
-		|| die "Aufruf in frontend/main.c nicht angepasst"
 
 	sed -i -e 's:iquote :I:' libfaad/Makefile.am || die
 

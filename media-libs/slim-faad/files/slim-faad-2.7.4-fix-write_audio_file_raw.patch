@@ -1,0 +1,42 @@
+Fix the prototype and the call of write_audio_file_raw() in the frontend
+
+The ALAC support added by Slim Devices/Logitech contains two mistakes that
+older compilers only warned about. Since GCC 14 they are errors
+(-Wimplicit-function-declaration, conflicting types):
+
+ - frontend/audio.h declares write_audio_file_rawS(aufile, buffer, int, int).
+   No such function exists. frontend/audio.c only defines
+   write_audio_file_raw(audio_file *, void *, unsigned int).
+   The declaration is replaced by the correct prototype.
+
+ - frontend/main.c (decodeMP4fileALAC) calls write_audio_file_raw() without
+   a prototype and with a fourth argument (delay). The function never had a
+   fourth parameter, so the value was always ignored. Dropping it keeps the
+   behaviour of previously built binaries.
+
+Author: Markus Baier
+Date:   2026-12-06
+Upstream: https://github.com/ralph-irving/faad2 (commit 8cde9ff6)
+
+--- a/frontend/audio.h
++++ b/frontend/audio.h
+@@ -56,7 +56,7 @@
+ audio_file *open_audio_file(char *infile, int samplerate, int channels,
+                             int outputFormat, int fileType, long channelMask, unsigned long expectedSamples);
+ int write_audio_file(audio_file *aufile, void *sample_buffer, int samples, int offset);
+-int write_audio_file_rawS(audio_file *aufile, void *sample_buffer, int samples, int offset);
++int write_audio_file_raw(audio_file *aufile, void *sample_buffer, unsigned int samples);
+ void close_audio_file(audio_file *aufile);
+ static int write_wav_header(audio_file *aufile);
+ static int write_wav_extensible_header(audio_file *aufile, long channelMask);
+--- a/frontend/main.c
++++ b/frontend/main.c
+@@ -1279,7 +1279,7 @@
+ 
+         if (sample_count > 0)
+         {
+-            if (write_audio_file_raw(aufile, sample_buffer, sample_count, delay) == 0)
++            if (write_audio_file_raw(aufile, sample_buffer, sample_count) == 0)
+                 break;
+         }
+ 

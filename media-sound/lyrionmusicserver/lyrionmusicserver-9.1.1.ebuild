@@ -66,6 +66,10 @@ DEPEND="
 # Pruefen geht ohne Perl-Version im Pfad, z.B.:
 #   git ls-tree -r --name-only <Tag> CPAN/arch/ | grep '\.so$' | grep x86_64-linux \
 #     | sed 's#.*/auto/##' | sort -u
+# mp3: media-sound/mpg123 ist seit der Paketaufteilung nur noch ein Metapaket
+# (mpg123-base + mpg123-output-plugins). LMS dekodiert nur nach stdout
+# (mpg123 -q -s) und braucht keine Ausgabe-Plugins; int-quality gibt es
+# nur noch in mpg123-base.
 RDEPEND="
 	|| ( >=dev-lang/perl-5.38.2-r3[perl_features_ithreads] <dev-lang/perl-5.38.2-r3[ithreads] )
 	virtual/logger
@@ -93,7 +97,7 @@ RDEPEND="
 	dev-perl/YAML-LibYAML
 	l10n_he? ( dev-perl/Locale-Hebrew )
 	mp3? ( media-sound/lame
-		media-sound/mpg123[int-quality]
+		media-sound/mpg123-base[int-quality]
 	)
 	wavpack? ( media-sound/wavpack )
 	flac? (

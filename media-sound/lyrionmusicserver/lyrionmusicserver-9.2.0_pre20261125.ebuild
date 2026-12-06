@@ -67,6 +67,10 @@ DEPEND="
 # Bewusst nicht aufgenommen (optional, Debugging oder nur Windows/macOS):
 #   DBIx-Migration (LMS nutzt eine eigene, veraenderte Kopie, siehe LMS_LIB_KEEP),
 #   PAR, Devel-Leak, DateTime-TimeZone, Tk (nur Tie::Watch zum Debuggen)
+# mp3: media-sound/mpg123 ist seit der Paketaufteilung nur noch ein Metapaket
+# (mpg123-base + mpg123-output-plugins). LMS dekodiert nur nach stdout
+# (mpg123 -q -s) und braucht keine Ausgabe-Plugins; int-quality gibt es
+# nur noch in mpg123-base.
 RDEPEND="
 	|| ( >=dev-lang/perl-5.38.2-r3[perl_features_ithreads] <dev-lang/perl-5.38.2-r3[ithreads] )
 	virtual/logger
@@ -147,7 +151,7 @@ RDEPEND="
 
 	l10n_he? ( dev-perl/Locale-Hebrew )
 	mp3? ( media-sound/lame
-		media-sound/mpg123[int-quality]
+		media-sound/mpg123-base[int-quality]
 	)
 	wavpack? ( media-sound/wavpack )
 	flac? (

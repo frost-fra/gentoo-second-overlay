@@ -1,0 +1,61 @@
+Locale-Hebrew 1.05 (2010) mit aktuellem Perl und GCC bauen und benutzen
+
+- Makefile.PL: "." steht seit Perl 5.26 nicht mehr in @INC, dadurch wurde das
+  mitgelieferte inc::Module::Install nicht gefunden.
+- Hebrew.xs: SvPV() schreibt eine STRLEN (8 Byte auf amd64), die Variable war
+  aber ein int (4 Byte). Das ueberschreibt den Stack; hebrewflip() bricht mit
+  "stack smashing detected" ab. Ausserdem SvPV_force(), weil bidimain() den
+  Puffer direkt veraendert und dieser sonst mit dem Original geteilt sein kann.
+- Hebrew.xs, bidi.c: fehlende Deklarationen (bidimain, exit, calloc, strlen);
+  seit GCC 14 sind das Fehler statt Warnungen.
+
+--- a/Makefile.PL
++++ b/Makefile.PL
+@@ -1,6 +1,7 @@
+ #!/usr/bin/perl
+ 
+ use Config;
++use lib '.';
+ use inc::Module::Install;
+ 
+ name 'Locale-Hebrew';
+--- a/Hebrew.xs
++++ b/Hebrew.xs
+@@ -11,19 +11,22 @@
+ }
+ #endif
+ 
++/* bidi.c */
++void bidimain(char *string, int cch);
++
+ MODULE = Locale::Hebrew		PACKAGE = Locale::Hebrew		
+ 
+ SV *
+ _hebrewflip(s)
+ SV * s
+ CODE:
+-    int l;
+-    char *src, *dst;
++    STRLEN l;
++    char *src;
+     SV *r;
+ 
+     r = newSVsv(s);
+-    src = SvPV(r, l);
+-    bidimain(src, l);
++    src = SvPV_force(r, l);
++    bidimain(src, (int) l);
+     RETVAL = r;
+     OUTPUT:
+     RETVAL
+--- a/bidi.c
++++ b/bidi.c
+@@ -7,6 +7,8 @@
+ */
+ 
+ #include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #define ASSERT(x) if (!(x)) { fprintf(stderr, "assert failed: %s\n", #x); exit(-1);} else ;
+ #define TCHAR   unsigned char

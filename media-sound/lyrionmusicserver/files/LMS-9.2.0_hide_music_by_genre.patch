@@ -1,0 +1,808 @@
+================================================================================
+PATCH: Hide music by genre (new settings page "Musik ausblenden")
+================================================================================
+Description:
+  Adds a button "Musik ausblenden" at the end of the settings page
+  "Eigene Musik". It opens a page with all genres in the database, all of them
+  checked by default. Tracks with an unchecked genre (e.g. Christmas songs in
+  January) are hidden for all players. They stay in the database, no rescan is
+  needed to hide them or to show them again.
+
+  The genres are grouped by their first letter. A bar with the letters A-Z at the
+  top of the page stays visible while scrolling and jumps to the blocks. Letters
+  without genres are greyed out. Accents are ignored ("Ö" belongs to "O"), digits
+  and other scripts are listed under "#".
+
+  A track with several genres (e.g. "Weihnachtslieder; Pop") is hidden as soon
+  as ONE of its genres is unchecked.
+
+How it works:
+  Based on the virtual libraries of LMS. While at least one genre is hidden, an
+  internal library view with all other tracks exists. It is used whenever no
+  other view has been selected for a player. The hidden tracks are removed from
+  all other views, too. With nothing hidden LMS behaves as before.
+
+Files:
+  Slim/Music/HiddenGenres.pm (new)              setting, view and filter
+  Slim/Web/Settings/Server/HideMusic.pm (new)   settings page
+  HTML/EN/settings/server/hidemusic.html (new)  template of the settings page
+  HTML/EN/settings/server/behavior.html         button
+  Slim/Web/Setup.pm                             load the settings page
+  Slim/Music/VirtualLibraries.pm                apply the filter, default view
+  Slim/Plugin/ExtendedBrowseModes/Plugin.pm     don't list the internal view
+  Slim/Web/Pages/Search.pm                      saved views must not depend on
+                                                the internal view
+  Slim/Web/Pages/EditPlaylist.pm                fix: with an active view, delete/
+                                                up/down changed the wrong track
+                                                of a saved playlist
+  strings.txt                                   texts in 20 languages
+
+Setting: "hiddenGenres" in server.prefs
+
+Not covered:
+  - The music folder view still shows all files.
+  - Apps or skins which query the database without a library_id.
+
+Author: Markus Baier
+Date: 2026-12-24
+Applies to: Lyrion Music Server 9.2.0 pre-release (commit c76cf63f, 2026-12-16),
+            after the other LMS-9.2.0 patches
+================================================================================
+
+
+diff -urN a/HTML/EN/settings/server/behavior.html b/HTML/EN/settings/server/behavior.html
+--- a/HTML/EN/settings/server/behavior.html	2026-12-24 04:52:56.821363488 +0100
++++ b/HTML/EN/settings/server/behavior.html	2026-12-24 10:18:42.896420127 +0100
+@@ -277,5 +277,9 @@
+ 		<input type="text" class="stdedit" name="pref_skipsentinel" id="skipsentinel" value="[% prefs.pref_skipsentinel | html %]" size="40">
+ 	[% END %]
+ 
++	[% WRAPPER setting title="SETUP_HIDE_MUSIC" desc="SETUP_HIDE_MUSIC_DESC" %]
++		<input type="button" class="stdclick" id="hideMusic" value="[% "SETUP_HIDE_MUSIC" | string %]" onclick="window.location.href='[% webroot %]settings/server/hidemusic.html'">
++	[% END %]
++
+ [% PROCESS settings/footer.html %]
+ 
+diff -urN a/HTML/EN/settings/server/hidemusic.html b/HTML/EN/settings/server/hidemusic.html
+--- a/HTML/EN/settings/server/hidemusic.html	1970-01-01 01:00:00.000000000 +0100
++++ b/HTML/EN/settings/server/hidemusic.html	2026-12-24 10:18:42.897556108 +0100
+@@ -0,0 +1,71 @@
++[% PROCESS settings/header.html %]
++
++	<style type="text/css">
++		/* keep the letters visible while scrolling through a long list */
++		#genreLetters {
++			position: sticky;
++			top: 0;
++			z-index: 10;
++			padding: 8px 0;
++			background-color: #ffffff;
++			border-bottom: 1px solid #cccccc;
++			font-size: 13px;
++			line-height: 20px;
++		}
++		#genreLetters a, #genreLetters span {
++			display: inline-block;
++			min-width: 18px;
++			text-align: center;
++		}
++		#genreLetters a { font-weight: bold; }
++		#genreLetters span { color: #c0c0c0; cursor: default; }
++		.genreGroup { scroll-margin-top: 38px; padding-top: 12px; }
++		.genreGroup td { vertical-align: middle; }
++		.genreGroup td.genreName { min-width: 220px; }
++		.genreGroupLetter {
++			padding: 4px 6px;
++			background-color: #ececec;
++			font-size: 13px;
++			font-weight: bold;
++		}
++		/* mark the selected block, the last ones can't be scrolled to the top */
++		.genreGroup:target .genreGroupLetter { background-color: #cfdcea; }
++		/* the letters need two lines */
++		@media (max-width: 620px) {
++			.genreGroup { scroll-margin-top: 58px; }
++		}
++	</style>
++
++	[% WRAPPER setting title="SETUP_HIDE_MUSIC_GENRES" desc="SETUP_HIDE_MUSIC_GENRES_DESC" %]
++		[% IF genre_groups.size %]
++		<div id="genreLetters">
++		[% FOREACH item = letters %]
++			[% IF item.exists %]<a href="#[% item.anchor %]">[% item.letter %]</a>[% ELSE %]<span>[% item.letter %]</span>[% END %]
++		[% END %]
++		</div>
++
++		[% FOREACH group = genre_groups %]
++		<div class="genreGroup" id="[% group.anchor %]">
++			<div class="genreGroupLetter">[% group.letter %]</div>
++			<table border="0" cellspacing="0">
++			[% FOREACH genre = group.genres %]
++				<tr>
++					<td>
++						<input type="hidden" name="genre_[% genre.key %]" value="1">
++						<input type="checkbox" class="stdedit" name="show_[% genre.key %]" id="show_[% genre.key %]" value="1" [% IF NOT genre.hidden %]checked="checked"[% END %]>
++					</td>
++					<td class="genreName"><label for="show_[% genre.key %]">[% genre.name | html %]</label></td>
++					<td align="right">&nbsp;&nbsp;[% genre.count %] [% "SONGS" | string %]</td>
++				</tr>
++			[% END %]
++			</table>
++		</div>
++		[% END %]
++		[% ELSE %]
++			<p>[% "SETUP_HIDE_MUSIC_NO_GENRES" | string %]</p>
++		[% END %]
++
++		<p><a href="[% webroot %]settings/server/behavior.html">[% "SETUP_HIDE_MUSIC_BACK" | string %]</a></p>
++	[% END %]
++
++[% PROCESS settings/footer.html %]
+diff -urN a/Slim/Music/HiddenGenres.pm b/Slim/Music/HiddenGenres.pm
+--- a/Slim/Music/HiddenGenres.pm	1970-01-01 01:00:00.000000000 +0100
++++ b/Slim/Music/HiddenGenres.pm	2026-12-24 10:18:42.931182095 +0100
+@@ -0,0 +1,186 @@
++package Slim::Music::HiddenGenres;
++
++# Lyrion Music Server Copyright 2024 Lyrion Community.
++# This program is free software; you can redistribute it and/or
++# modify it under the terms of the GNU General Public License,
++# version 2.
++
++=head1 NAME
++
++Slim::Music::HiddenGenres
++
++=head1 DESCRIPTION
++
++Hide all tracks with certain genres from the music library, for all players and
++without removing them from the database.
++
++This is based on the virtual libraries: as long as at least one genre is hidden,
++an additional library view with all other tracks is registered. It is used
++whenever no other view has been selected for a player, see
++Slim::Music::VirtualLibraries->getLibraryIdForClient(). The hidden tracks are
++removed from all the other views, too.
++
++A track is hidden if at least one of its genres is hidden.
++
++=cut
++
++use strict;
++
++use Slim::Utils::Log;
++use Slim::Utils::Prefs;
++
++use constant LIBRARY_ID => 'hiddenGenres';
++
++my $prefs = preferences('server');
++my $log   = logger('database.virtuallibraries');
++
++# called by Slim::Music::VirtualLibraries->init(), in the server and in the scanner
++sub init {
++	my $class = shift;
++
++	$class->_register() if @{ $class->getHidden() };
++
++	if (!main::SCANNER) {
++		# The external scanner updates the views itself, but a scan run inside the
++		# server (e.g. automatic rescan) doesn't. New tracks would be missing.
++		Slim::Control::Request::subscribe( sub {
++			return unless @{ $class->getHidden() };
++			return if Slim::Music::Import->stillScanning();
++
++			$class->_register() || Slim::Music::VirtualLibraries->rebuild(LIBRARY_ID);
++			_wipeCaches();
++		}, [['rescan'], ['done']] );
++	}
++}
++
++# List of hidden genres: [ { namesearch => 'WEIHNACHTSLIEDER', name => 'Weihnachtslieder' }, ... ]
++# Genre IDs change when the database is wiped, "namesearch" is unique and doesn't change.
++sub getHidden {
++	my $hidden = $prefs->get('hiddenGenres');
++	return ref $hidden eq 'ARRAY' ? $hidden : [];
++}
++
++# Store the list of hidden genres and update the library views. Must not be called during a scan.
++sub setHidden {
++	my ($class, $hidden) = @_;
++
++	$prefs->set('hiddenGenres', $hidden);
++
++	main::INFOLOG && $log->is_info && $log->info('Hidden genres: ' . (join(', ', map { $_->{name} } @$hidden) || 'none'));
++
++	if (@$hidden) {
++		# registering builds the view if needed, otherwise do it here
++		$class->_register() || Slim::Music::VirtualLibraries->rebuild(LIBRARY_ID);
++	}
++	else {
++		Slim::Music::VirtualLibraries->unregisterLibrary(LIBRARY_ID);
++		Slim::Control::Request::notifyFromArray(undef, ['library', 'changed', Slim::Schema::hasLibrary() ? 1 : 0]);
++	}
++
++	_wipeCaches();
++
++	# Other views might be slow to build, they are updated in the background.
++	my $ownId = Slim::Music::VirtualLibraries->getRealId(LIBRARY_ID) || '';
++	if ( grep { $_ ne $ownId } keys %{ Slim::Music::VirtualLibraries->getLibraries() } ) {
++		Slim::Music::VirtualLibraries::autoRebuild();
++	}
++}
++
++# All genres in the database, plus hidden ones which currently aren't in there
++sub getGenres {
++	my $class = shift;
++
++	my %hidden = map { $_->{namesearch} => $_ } @{ $class->getHidden() };
++	my @genres;
++
++	my $sth = Slim::Schema->dbh->prepare_cached(qq{
++		SELECT genres.namesearch, genres.name, genres.namesort, COUNT(genre_track.track)
++		FROM genres
++			LEFT JOIN genre_track ON genre_track.genre = genres.id
++		GROUP BY genres.id
++	});
++	$sth->execute();
++
++	while ( my ($namesearch, $name, $namesort, $count) = $sth->fetchrow_array ) {
++		next unless defined $namesearch && length $namesearch;
++
++		# plain DBI returns bytes
++		utf8::decode($_) foreach $namesearch, $name, $namesort;
++
++		push @genres, {
++			namesearch => $namesearch,
++			name       => $name,
++			namesort   => $namesort,
++			count      => $count,
++			hidden     => delete $hidden{$namesearch} ? 1 : 0,
++		};
++	}
++
++	push @genres, map { {
++		namesearch => $_->{namesearch},
++		name       => $_->{name},
++		namesort   => $_->{namesearch},
++		count      => 0,
++		hidden     => 1,
++	} } values %hidden;
++
++	return [ sort { $a->{namesort} cmp $b->{namesort} } @genres ];
++}
++
++# Remove the tracks with a hidden genre from a library view.
++# Called by Slim::Music::VirtualLibraries->rebuild(), in the server and in the scanner.
++sub filterLibrary {
++	my ($class, $id) = @_;
++
++	my $hidden = $class->getHidden();
++	return unless @$hidden;
++
++	my $dbh = Slim::Schema->dbh;
++	my $sth = $dbh->prepare_cached('SELECT id FROM genres WHERE namesearch = ?');
++	my @ids;
++
++	foreach (@$hidden) {
++		my $namesearch = $_->{namesearch};
++		utf8::encode($namesearch);
++
++		$sth->execute($namesearch);
++		my ($genreId) = $sth->fetchrow_array;
++		$sth->finish;
++
++		push @ids, $genreId if $genreId;
++	}
++
++	return unless @ids;
++
++	$dbh->do(sprintf(qq{
++		DELETE FROM library_track
++		WHERE library = ? AND track IN (
++			SELECT track FROM genre_track WHERE genre IN (%s)
++		)
++	}, join(',', map { int } @ids)), undef, $id);
++}
++
++# Register the view without the hidden genres. Returns false if it was registered before.
++sub _register {
++	return if Slim::Music::VirtualLibraries->getRealId(LIBRARY_ID);
++
++	# all tracks - the hidden ones are removed by filterLibrary()
++	return Slim::Music::VirtualLibraries->registerLibrary({
++		id     => LIBRARY_ID,
++		name   => 'without hidden music',
++		string => 'SETUP_HIDE_MUSIC_LIBRARY',
++		sql    => qq{
++			INSERT OR IGNORE INTO library_track (library, track)
++				SELECT '%s', tracks.id
++				FROM tracks
++		},
++	});
++}
++
++# cached lists and totals are stored per library ID, which doesn't change with the hidden genres
++sub _wipeCaches {
++	Slim::Schema->wipeCaches();
++	Slim::Control::Queries->wipeCaches();
++}
++
++1;
+diff -urN a/Slim/Music/VirtualLibraries.pm b/Slim/Music/VirtualLibraries.pm
+--- a/Slim/Music/VirtualLibraries.pm	2026-12-24 04:52:56.846926880 +0100
++++ b/Slim/Music/VirtualLibraries.pm	2026-12-24 10:18:42.931103310 +0100
+@@ -90,6 +90,7 @@
+ 
+ use Slim::Utils::Log;
+ use Slim::Utils::Prefs;
++use Slim::Music::HiddenGenres;
+ use Slim::Music::Import;
+ 
+ # don't rebuild too soon - the server might still be busy buffering and rendering artwork
+@@ -138,6 +139,9 @@
+ 		$class->registerLibrary( $vl ) if $vl && ref $vl eq 'HASH';
+ 	}
+ 
++	# hide the genres deselected in the settings (Gentoo patch)
++	Slim::Music::HiddenGenres->init();
++
+ 	if (!main::SCANNER) {
+ 		# Wipe cached data after rescan or library change
+ 		Slim::Control::Request::subscribe( sub {
+@@ -339,6 +343,9 @@
+ 			$dbh->do( sprintf($sql, $id), undef, @{ $args->{params} || [] } );
+ 		}
+ 
++		# remove tracks with a hidden genre from every library view (Gentoo patch)
++		Slim::Music::HiddenGenres->filterLibrary($id);
++
+ 		# create helper records for contributors, albums etc.
+ 		$delete_sth = $dbh->prepare_cached('DELETE FROM library_album WHERE library = ?');
+ 		$delete_sth->execute($id);
+@@ -475,9 +482,10 @@
+ 	$id   = $serverPrefs->client($client)->get('libraryId') if $client;
+ 	$id ||= $serverPrefs->get('libraryId');
+ 
+-	return '' unless $id && $libraries{$id};
++	return $id if $id && $libraries{$id};
+ 
+-	return $id || '';
++	# no library view selected: use the one without the hidden genres, if there is any (Gentoo patch)
++	return $class->getRealId(Slim::Music::HiddenGenres::LIBRARY_ID) || '';
+ }
+ 
+ sub getNameForId {
+diff -urN a/Slim/Plugin/ExtendedBrowseModes/Plugin.pm b/Slim/Plugin/ExtendedBrowseModes/Plugin.pm
+--- a/Slim/Plugin/ExtendedBrowseModes/Plugin.pm	2026-12-24 04:52:56.866162063 +0100
++++ b/Slim/Plugin/ExtendedBrowseModes/Plugin.pm	2026-12-24 10:18:42.945520965 +0100
+@@ -97,6 +97,9 @@
+ 	my $bullet = "\x{2022} ";
+ 
+ 	while (my ($k, $v) = each %$libraries) {
++		# internal view without the hidden genres - it's the default, not a choice (Gentoo patch)
++		next if $v->{id} eq Slim::Music::HiddenGenres::LIBRARY_ID;
++
+ 		my $count = Slim::Utils::Misc::delimitThousands(Slim::Music::VirtualLibraries->getTrackCount($k));
+ 
+ 		my $libraryPrefix = '';
+@@ -208,7 +211,10 @@
+ sub condition {
+ 	my ($class, $client) = @_;
+ 
+-	return unless Slim::Music::VirtualLibraries->hasLibraries();
++	# ignore the internal view without the hidden genres (Gentoo patch)
++	return unless grep {
++		$_->{id} ne Slim::Music::HiddenGenres::LIBRARY_ID
++	} values %{ Slim::Music::VirtualLibraries->getLibraries() };
+ 
+ 	return !$client || !$serverPrefs->client($_[1])->get('disabled_selectVirtualLibrary');
+ }
+diff -urN a/Slim/Web/Pages/EditPlaylist.pm b/Slim/Web/Pages/EditPlaylist.pm
+--- a/Slim/Web/Pages/EditPlaylist.pm	2026-12-24 04:52:56.919923774 +0100
++++ b/Slim/Web/Pages/EditPlaylist.pm	2026-12-24 10:18:42.986440983 +0100
+@@ -17,6 +17,7 @@
+ use Slim::Player::Playlist;
+ use Slim::Utils::Misc;
+ use Slim::Utils::Strings qw(string);
++use Slim::Music::VirtualLibraries;
+ use Slim::Utils::Text;
+ use Slim::Web::Pages;
+ 
+@@ -49,7 +50,40 @@
+ 
+ 	my $changed = 0;
+ 
+-	if ($params->{'delete'}) {
++	# The page may show a filtered playlist, but "playlists edit" expects the position
++	# in the full playlist. Without this the wrong track would be changed (Gentoo patch)
++	my $positions;
++	if ($itemPos =~ /^\d+$/ && ($params->{'delete'} || $params->{'up'} || $params->{'down'})) {
++		$positions = _visiblePositions($client, $playlist_id);
++	}
++
++	if ($positions) {
++
++		my $from = $positions->[$itemPos];
++
++		if (!defined $from) {
++			# the list has changed since the page was rendered - don't touch anything
++		}
++		elsif ($params->{'delete'}) {
++
++			Slim::Control::Request::executeRequest(undef,
++				['playlists', 'edit', 'cmd:delete',
++				'playlist_id:' . $playlist_id,
++				'index:' . $from]);
++		}
++		else {
++			# swap with the next visible neighbour, skipping hidden tracks
++			my $newPos = $params->{'up'} ? $itemPos - 1 : $itemPos + 1;
++			my $to = $newPos < 0 ? undef : $positions->[$newPos];
++
++			Slim::Control::Request::executeRequest(undef,
++				['playlists', 'edit', 'cmd:move',
++				'playlist_id:' . $playlist_id,
++				'index:' . $from,
++				'toindex:' . $to]) if defined $to;
++		}
++
++	} elsif ($params->{'delete'}) {
+ 
+ 		Slim::Control::Request::executeRequest(undef,
+ 			['playlists', 'edit', 'cmd:delete',
+@@ -83,6 +117,20 @@
+ 	return browsePlaylist(@_);
+ }
+ 
++# If a library view is active, return the positions of the visible tracks in the
++# full playlist. Uses the same view as the page showing the playlist.
++sub _visiblePositions {
++	my ($client, $playlist_id) = @_;
++
++	my $library_id = Slim::Music::VirtualLibraries->getLibraryIdForClient($client) || return;
++	my $playlist   = Slim::Schema->find('Playlist', $playlist_id) || return;
++
++	my %visible = map { $_->url => 1 } $playlist->tracks($library_id);
++	my @tracks  = $playlist->tracks;
++
++	return [ grep { $visible{ $tracks[$_]->url } } 0 .. $#tracks ];
++}
++
+ sub saveCurrentPlaylist {
+ 	my ($client, $params) = @_;
+ 
+diff -urN a/Slim/Web/Pages/Search.pm b/Slim/Web/Pages/Search.pm
+--- a/Slim/Web/Pages/Search.pm	2026-12-24 04:52:56.920383941 +0100
++++ b/Slim/Web/Pages/Search.pm	2026-12-24 10:18:42.986726234 +0100
+@@ -434,6 +434,15 @@
+ 	}
+ 
+ 	my $library_id = $params->{'library_id'} || Slim::Music::VirtualLibraries->getLibraryIdForClient($client);
++
++	# Don't make a saved view depend on the internal view without the hidden genres, it would be
++	# empty once nothing is hidden any more. Hidden tracks are removed from all views anyway. (Gentoo patch)
++	if ( $library_id && $params->{'action'} && $params->{'action'} eq 'saveLibraryView'
++		&& $library_id eq (Slim::Music::VirtualLibraries->getRealId(Slim::Music::HiddenGenres::LIBRARY_ID) || '')
++	) {
++		$library_id = '';
++	}
++
+ 	if ( $library_id && $library_id ne '-1' ) {
+ 		push @joins, 'libraryTracks';
+ 		$query{'libraryTracks.library'} = $library_id;
+diff -urN a/Slim/Web/Settings/Server/HideMusic.pm b/Slim/Web/Settings/Server/HideMusic.pm
+--- a/Slim/Web/Settings/Server/HideMusic.pm	1970-01-01 01:00:00.000000000 +0100
++++ b/Slim/Web/Settings/Server/HideMusic.pm	2026-12-24 10:18:42.988444617 +0100
+@@ -0,0 +1,115 @@
++package Slim::Web::Settings::Server::HideMusic;
++
++# Lyrion Music Server Copyright 2024 Lyrion Community.
++# This program is free software; you can redistribute it and/or
++# modify it under the terms of the GNU General Public License,
++# version 2.
++
++# Sub page of the "My Music" settings: select the genres to be shown
++
++use strict;
++use base qw(Slim::Web::Settings);
++
++use Digest::MD5 qw(md5_hex);
++use Unicode::Normalize qw(NFD);
++
++use Slim::Music::HiddenGenres;
++use Slim::Utils::Strings qw(string);
++
++# only add the page handler, the page is opened from "My Music" and not listed in the menu
++sub new {
++	my $class = shift;
++	Slim::Web::Pages->addPageFunction($class->page, $class);
++}
++
++# keep "My Music" selected in the settings menu
++sub name {
++	return Slim::Web::HTTP::CSRF->protectName('BEHAVIOR_SETTINGS');
++}
++
++sub page {
++	return Slim::Web::HTTP::CSRF->protectURI('settings/server/hidemusic.html');
++}
++
++sub handler {
++	my ($class, $client, $paramRef) = @_;
++
++	my $genres = Slim::Schema::hasLibrary() ? Slim::Music::HiddenGenres->getGenres() : [];
++
++	foreach (@$genres) {
++		# genre names can contain anything, use a hash in the form
++		my $key = $_->{namesearch};
++		utf8::encode($key);
++		$_->{key} = md5_hex($key);
++	}
++
++	if ( $paramRef->{'saveSettings'} ) {
++		if ( Slim::Music::Import->stillScanning() ) {
++			$paramRef->{'warning'} = string('SETUP_HIDE_MUSIC_SCANNING');
++		}
++		else {
++			my $changed;
++
++			foreach (@$genres) {
++				# leave genres alone which were not part of the submitted form
++				next unless $paramRef->{ 'genre_' . $_->{key} };
++
++				my $hidden = $paramRef->{ 'show_' . $_->{key} } ? 0 : 1;
++				$changed ||= $hidden != $_->{hidden};
++				$_->{hidden} = $hidden;
++			}
++
++			if ($changed) {
++				Slim::Music::HiddenGenres->setHidden([
++					map { {
++						namesearch => $_->{namesearch},
++						name       => $_->{name},
++					} } grep { $_->{hidden} } @$genres
++				]);
++			}
++		}
++	}
++
++	($paramRef->{'letters'}, $paramRef->{'genre_groups'}) = _groupByLetter($genres);
++
++	return $class->SUPER::handler($client, $paramRef);
++}
++
++# Group the genres by their first letter. Returns the letters A-Z and "#" for the
++# navigation bar, and the groups which contain at least one genre.
++sub _groupByLetter {
++	my $genres = shift;
++
++	my %groups;
++
++	foreach my $genre (@$genres) {
++		# ignore case and accents: "\x{d6}sterreich" belongs to "O"
++		my $sort = NFD($genre->{name});
++		$sort =~ s/\p{Mn}//g;
++		$sort = uc($sort);
++		$sort =~ s/^\s+//;
++
++		# digits, special characters and other scripts
++		my $letter = $sort =~ /^([A-Z])/ ? $1 : '#';
++
++		push @{ $groups{$letter} }, [ $sort, $genre ];
++	}
++
++	my @letters = map { {
++		letter => $_,
++		anchor => 'genres_' . ($_ eq '#' ? 'other' : $_),
++		exists => $groups{$_} ? 1 : 0,
++	} } 'A' .. 'Z', '#';
++
++	my @groups = map { {
++		letter => $_->{letter},
++		anchor => $_->{anchor},
++		genres => [ map { $_->[1] } sort { $a->[0] cmp $b->[0] } @{ $groups{ $_->{letter} } } ],
++	} } grep { $_->{exists} } @letters;
++
++	return (\@letters, \@groups);
++}
++
++1;
++
++__END__
+diff -urN a/Slim/Web/Setup.pm b/Slim/Web/Setup.pm
+--- a/Slim/Web/Setup.pm	2026-12-24 04:52:56.922873605 +0100
++++ b/Slim/Web/Setup.pm	2026-12-24 10:18:42.988515782 +0100
+@@ -32,6 +32,7 @@
+ 		Behavior
+ 		Debugging
+ 		FileSelector
++		HideMusic
+ 		Index
+ 		Network
+ 		Performance
+diff -urN a/strings.txt b/strings.txt
+--- a/strings.txt	2026-12-24 04:52:56.947410668 +0100
++++ b/strings.txt	2026-12-24 10:18:42.916214204 +0100
+@@ -7760,6 +7760,182 @@
+ 	SV	Mediemappar som innehåller en fil med detta namn skannas inte.
+ 	ZH_CN	只要（子）文件夹里有这个名字的文件，整个文件夹就跳过。
+ 
++SETUP_HIDE_MUSIC
++	CA	Amaga música
++	CS	Skrýt hudbu
++	DA	Skjul musik
++	DE	Musik ausblenden
++	EN	Hide Music
++	ES	Ocultar música
++	FI	Piilota musiikkia
++	FR	Masquer de la musique
++	HE	הסתרת מוסיקה
++	HU	Zene elrejtése
++	IT	Nascondi musica
++	JA	音楽を非表示にする
++	NB	Skjul musikk
++	NL	Muziek verbergen
++	PL	Ukryj muzykę
++	PT	Ocultar música
++	RU	Скрыть музыку
++	SK	Skryť hudbu
++	SV	Dölj musik
++	ZH_CN	隐藏音乐
++
++SETUP_HIDE_MUSIC_DESC
++	CA	Amagueu la música de determinats gèneres (p. ex. nadales) de la vostra col·lecció sense eliminar-la de la base de dades. Deseu abans els altres canvis d'aquesta pàgina.
++	CS	Skryje hudbu určitých žánrů (např. vánoční písně) z hudební sbírky, aniž by ji odstranil z databáze. Nejprve uložte ostatní změny na této stránce.
++	DA	Skjul musik med bestemte genrer (f.eks. julesange) i musiksamlingen uden at fjerne den fra databasen. Gem først andre ændringer på denne side.
++	DE	Hier können Sie Musik mit bestimmten Stilrichtungen (z.B. Weihnachtslieder) aus der Musiksammlung ausblenden, ohne sie aus der Datenbank zu entfernen. Speichern Sie vorher andere Änderungen auf dieser Seite.
++	EN	Hide music with certain genres (e.g. Christmas songs) from your music library without removing it from the database. Save any other changes on this page first.
++	ES	Oculte la música de determinados géneros (p. ej., villancicos) de su colección sin eliminarla de la base de datos. Guarde antes los demás cambios de esta página.
++	FI	Piilota tiettyjen genrejen musiikki (esim. joululaulut) musiikkikokoelmasta poistamatta sitä tietokannasta. Tallenna ensin muut tällä sivulla tehdyt muutokset.
++	FR	Masquez la musique de certains genres (par ex. les chants de Noël) dans votre collection sans la supprimer de la base de données. Enregistrez d'abord les autres modifications de cette page.
++	HE	הסתרת מוסיקה מסגנונות מסוימים (למשל שירי חג המולד) מאוסף המוסיקה בלי להסיר אותה ממסד הנתונים. יש לשמור תחילה שינויים אחרים בדף זה.
++	HU	Bizonyos műfajú zenék (pl. karácsonyi dalok) elrejtése a zenegyűjteményből anélkül, hogy törlődnének az adatbázisból. Előbb mentse az oldal egyéb módosításait.
++	IT	Nasconde la musica di determinati generi (ad es. canzoni di Natale) dalla raccolta senza rimuoverla dal database. Salvare prima le altre modifiche apportate in questa pagina.
++	JA	特定のジャンル（クリスマスソングなど）の音楽を、データベースから削除せずにライブラリで非表示にします。このページの他の変更は先に保存してください。
++	NB	Skjul musikk i bestemte sjangere (f.eks. julesanger) fra musikksamlingen uten å fjerne den fra databasen. Lagre andre endringer på denne siden først.
++	NL	Verberg muziek van bepaalde genres (bijv. kerstliedjes) in je muziekcollectie zonder deze uit de database te verwijderen. Sla andere wijzigingen op deze pagina eerst op.
++	PL	Ukrywa muzykę wybranych gatunków (np. kolędy) w kolekcji bez usuwania jej z bazy danych. Najpierw zapisz inne zmiany na tej stronie.
++	PT	Oculte a música de determinados géneros (p. ex. canções de Natal) da sua coleção sem a remover da base de dados. Guarde primeiro as outras alterações desta página.
++	RU	Скрывает музыку определенных жанров (например, рождественские песни) в медиатеке, не удаляя ее из базы данных. Сначала сохраните другие изменения на этой странице.
++	SK	Skryje hudbu určitých žánrov (napr. vianočné piesne) v hudobnej zbierke bez jej odstránenia z databázy. Najprv uložte ostatné zmeny na tejto stránke.
++	SV	Dölj musik i vissa genrer (t.ex. julsånger) i musiksamlingen utan att ta bort den från databasen. Spara först andra ändringar på den här sidan.
++	ZH_CN	从音乐库中隐藏特定流派的音乐（例如圣诞歌曲），但不会将其从数据库中删除。请先保存此页面上的其他更改。
++
++SETUP_HIDE_MUSIC_GENRES
++	CA	Gèneres que es mostren
++	CS	Zobrazené žánry
++	DA	Viste genrer
++	DE	Angezeigte Stilrichtungen
++	EN	Genres to show
++	ES	Géneros que se muestran
++	FI	Näytettävät genret
++	FR	Genres affichés
++	HE	סגנונות מוצגים
++	HU	Megjelenített műfajok
++	IT	Generi visualizzati
++	JA	表示するジャンル
++	NB	Sjangere som vises
++	NL	Weergegeven genres
++	PL	Wyświetlane gatunki
++	PT	Géneros apresentados
++	RU	Отображаемые жанры
++	SK	Zobrazené žánre
++	SV	Genrer som visas
++	ZH_CN	显示的流派
++
++SETUP_HIDE_MUSIC_GENRES_DESC
++	CA	Desmarqueu els gèneres que voleu amagar. Una cançó amb diversos gèneres s'amaga tan bon punt un d'ells està desmarcat. S'aplica a tots els reproductors i té efecte immediatament, no cal tornar a explorar la col·lecció.
++	CS	Zrušte zaškrtnutí žánrů, které chcete skrýt. Skladba s více žánry se skryje, jakmile je alespoň jeden z nich nezaškrtnutý. Nastavení platí pro všechny přehrávače a projeví se okamžitě, nové prohledání není nutné.
++	DA	Fjern markeringen ud for de genrer, der skal skjules. Et nummer med flere genrer skjules, så snart én af dem ikke er markeret. Indstillingen gælder for alle afspillere og virker med det samme, en ny gennemsøgning er ikke nødvendig.
++	DE	Entfernen Sie die Markierung der Stilrichtungen, die ausgeblendet werden sollen. Hat ein Titel mehrere Stilrichtungen, wird er bereits ausgeblendet, wenn eine davon nicht markiert ist. Die Einstellung gilt für alle Player und wirkt sofort, ein erneutes Durchsuchen ist nicht nötig.
++	EN	Uncheck the genres you want to hide. A track with several genres is hidden as soon as one of them is unchecked. This applies to all players and takes effect immediately, no rescan is needed.
++	ES	Desmarque los géneros que desee ocultar. Una canción con varios géneros se oculta en cuanto uno de ellos está desmarcado. Se aplica a todos los reproductores y tiene efecto inmediato, no es necesario volver a explorar la colección.
++	FI	Poista valinta genreistä, jotka haluat piilottaa. Jos kappaleella on useita genrejä, se piilotetaan heti, kun yhdenkin valinta on poistettu. Asetus koskee kaikkia soittimia ja tulee voimaan heti, uutta hakua ei tarvita.
++	FR	Décochez les genres que vous souhaitez masquer. Un morceau associé à plusieurs genres est masqué dès que l'un d'eux est décoché. Ce réglage s'applique à toutes les platines et prend effet immédiatement, aucune nouvelle analyse n'est nécessaire.
++	HE	יש לבטל את הסימון של הסגנונות שברצונך להסתיר. שיר עם כמה סגנונות יוסתר ברגע שאחד מהם אינו מסומן. ההגדרה חלה על כל הנגנים ונכנסת לתוקף מיד, אין צורך בסריקה חוזרת.
++	HU	Törölje az elrejteni kívánt műfajok jelölését. A több műfajhoz tartozó zeneszám már akkor el lesz rejtve, ha az egyik műfaja nincs bejelölve. A beállítás minden lejátszóra érvényes és azonnal életbe lép, nincs szükség újabb keresésre.
++	IT	Deselezionare i generi da nascondere. Un brano con più generi viene nascosto non appena uno di essi è deselezionato. L'impostazione vale per tutti i lettori e ha effetto immediato, non è necessaria una nuova analisi.
++	JA	非表示にするジャンルのチェックを外してください。複数のジャンルを持つ曲は、そのうち1つでもチェックが外れていると非表示になります。この設定はすべてのプレーヤーに適用され、すぐに有効になります。再スキャンは不要です。
++	NB	Fjern merkingen av sjangrene du vil skjule. En sang med flere sjangere skjules så snart én av dem ikke er merket. Innstillingen gjelder for alle spillere og trer i kraft med en gang, et nytt søk er ikke nødvendig.
++	NL	Schakel de genres uit die je wilt verbergen. Een nummer met meerdere genres wordt al verborgen als één ervan is uitgeschakeld. De instelling geldt voor alle muziekspelers en werkt meteen, opnieuw scannen is niet nodig.
++	PL	Usuń zaznaczenie gatunków, które chcesz ukryć. Utwór przypisany do kilku gatunków zostanie ukryty, gdy choć jeden z nich nie jest zaznaczony. Ustawienie dotyczy wszystkich odtwarzaczy i działa natychmiast, ponowne przeszukiwanie nie jest potrzebne.
++	PT	Desmarque os géneros que pretende ocultar. Uma música com vários géneros é ocultada assim que um deles estiver desmarcado. A definição aplica-se a todos os leitores e tem efeito imediato, não é necessária uma nova pesquisa.
++	RU	Снимите флажки с жанров, которые нужно скрыть. Песня с несколькими жанрами скрывается, если снят флажок хотя бы с одного из них. Настройка действует для всех плееров и применяется сразу, повторное сканирование не требуется.
++	SK	Zrušte označenie žánrov, ktoré chcete skryť. Skladba s viacerými žánrami sa skryje, hneď ako jeden z nich nie je označený. Nastavenie platí pre všetky prehrávače a prejaví sa okamžite, nové prehľadávanie nie je potrebné.
++	SV	Avmarkera de genrer som du vill dölja. En låt med flera genrer döljs så snart en av dem är avmarkerad. Inställningen gäller för alla spelare och börjar gälla direkt, ingen ny sökning behövs.
++	ZH_CN	取消勾选要隐藏的流派。如果一首歌曲有多个流派，只要其中一个未勾选，该歌曲就会被隐藏。此设置适用于所有播放器并立即生效，无需重新扫描。
++
++SETUP_HIDE_MUSIC_NO_GENRES
++	CA	No hi ha cap gènere a la base de dades.
++	CS	V databázi nejsou žádné žánry.
++	DA	Der er ingen genrer i databasen.
++	DE	In der Datenbank sind keine Stilrichtungen vorhanden.
++	EN	There are no genres in the database.
++	ES	No hay géneros en la base de datos.
++	FI	Tietokannassa ei ole genrejä.
++	FR	La base de données ne contient aucun genre.
++	HE	אין סגנונות במסד הנתונים.
++	HU	Az adatbázisban nincsenek műfajok.
++	IT	Nel database non sono presenti generi.
++	JA	データベースにジャンルがありません。
++	NB	Det finnes ingen sjangere i databasen.
++	NL	De database bevat geen genres.
++	PL	W bazie danych nie ma żadnych gatunków.
++	PT	Não existem géneros na base de dados.
++	RU	В базе данных нет жанров.
++	SK	V databáze nie sú žiadne žánre.
++	SV	Det finns inga genrer i databasen.
++	ZH_CN	数据库中没有流派。
++
++SETUP_HIDE_MUSIC_SCANNING
++	CA	S'està explorant la col·lecció de música. La configuració no s'ha desat, torneu-ho a provar quan hagi acabat l'exploració.
++	CS	Hudební sbírka se právě prohledává. Nastavení nebylo uloženo, zkuste to prosím znovu po dokončení prohledávání.
++	DA	Musiksamlingen gennemsøges i øjeblikket. Indstillingen er ikke gemt, prøv igen, når gennemsøgningen er færdig.
++	DE	Die Musiksammlung wird gerade durchsucht. Die Einstellung wurde nicht gespeichert, bitte versuchen Sie es nach dem Durchsuchen erneut.
++	EN	The music library is being scanned. The setting has not been saved, please try again once the scan has finished.
++	ES	Se está explorando la colección de música. La configuración no se ha guardado, inténtelo de nuevo cuando finalice la exploración.
++	FI	Musiikkikokoelmaa käydään parhaillaan läpi. Asetusta ei tallennettu, yritä uudelleen haun päätyttyä.
++	FR	La collection musicale est en cours d'analyse. Le réglage n'a pas été enregistré, veuillez réessayer une fois l'analyse terminée.
++	HE	אוסף המוסיקה נסרק כעת. ההגדרה לא נשמרה, יש לנסות שוב לאחר סיום הסריקה.
++	HU	A zenegyűjtemény átvizsgálása folyamatban van. A beállítás nem lett elmentve, próbálja újra az átvizsgálás befejezése után.
++	IT	È in corso l'analisi della raccolta musicale. L'impostazione non è stata salvata, riprovare al termine dell'analisi.
++	JA	音楽ライブラリをスキャン中です。設定は保存されませんでした。スキャンの完了後にもう一度お試しください。
++	NB	Musikksamlingen gjennomsøkes nå. Innstillingen ble ikke lagret, prøv igjen når søket er ferdig.
++	NL	De muziekcollectie wordt momenteel gescand. De instelling is niet opgeslagen, probeer het opnieuw zodra de scan is voltooid.
++	PL	Trwa przeszukiwanie kolekcji muzyki. Ustawienie nie zostało zapisane, spróbuj ponownie po zakończeniu przeszukiwania.
++	PT	A coleção de música está a ser pesquisada. A definição não foi guardada, tente novamente quando a pesquisa terminar.
++	RU	Выполняется сканирование медиатеки. Настройка не сохранена, повторите попытку после завершения сканирования.
++	SK	Hudobná zbierka sa práve prehľadáva. Nastavenie nebolo uložené, skúste to znova po dokončení prehľadávania.
++	SV	Musiksamlingen genomsöks just nu. Inställningen sparades inte, försök igen när sökningen är klar.
++	ZH_CN	正在扫描音乐库。设置未保存，请在扫描完成后重试。
++
++SETUP_HIDE_MUSIC_BACK
++	CA	Torna a la pàgina de configuració superior
++	CS	Zpět na nadřazenou stránku nastavení
++	DA	Tilbage til den overordnede indstillingsside
++	DE	Zurück zur übergeordneten Konfigurationsseite
++	EN	Back to the parent settings page
++	ES	Volver a la página de configuración superior
++	FI	Takaisin ylemmän tason asetussivulle
++	FR	Retour à la page de réglages parente
++	HE	חזרה לדף ההגדרות הראשי
++	HU	Vissza a szülő beállítási oldalra
++	IT	Torna alla pagina delle impostazioni superiore
++	JA	上位の設定ページに戻る
++	NB	Tilbake til den overordnede innstillingssiden
++	NL	Terug naar de bovenliggende instellingenpagina
++	PL	Powrót do nadrzędnej strony ustawień
++	PT	Voltar à página de definições superior
++	RU	Назад на родительскую страницу настроек
++	SK	Späť na nadradenú stránku nastavení
++	SV	Tillbaka till den överordnade inställningssidan
++	ZH_CN	返回上级设置页面
++
++SETUP_HIDE_MUSIC_LIBRARY
++	CA	sense la música amagada
++	CS	bez skryté hudby
++	DA	uden skjult musik
++	DE	ohne ausgeblendete Musik
++	EN	without hidden music
++	ES	sin la música oculta
++	FI	ilman piilotettua musiikkia
++	FR	sans la musique masquée
++	HE	ללא מוסיקה מוסתרת
++	HU	elrejtett zenék nélkül
++	IT	senza la musica nascosta
++	JA	非表示の音楽を除く
++	NB	uten skjult musikk
++	NL	zonder verborgen muziek
++	PL	bez ukrytej muzyki
++	PT	sem a música oculta
++	RU	без скрытой музыки
++	SK	bez skrytej hudby
++	SV	utan dold musik
++	ZH_CN	不含隐藏的音乐
++
+ SETUP_PLAYLISTDIR
+ 	CA	Carpeta de llistes de reproducció
+ 	CS	Složka seznamů skladeb
